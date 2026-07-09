@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QueryLens — read any SQL in seconds</title>
+<meta name="description" content="Paste any SQL query and get a plain-English breakdown, a live data-lineage schematic, a risk radar and a ready-to-run QC checklist.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#F3F6F4;
+    --grid:#E2EAE6;
+    --ink:#1A2420;
+    --ink-soft:#4A5A54;
+    --pine:#175E54;
+    --pine-deep:#0F4038;
+    --panel:#FFFFFF;
+    --panel-tint:#EAF1EE;
+    --line:#C9D6D1;
+    --risk-high:#B3261E;
+    --risk-med:#9A6700;
+    --risk-low:#175E54;
+    --trace:#2B5E9E;
+    --radius:10px;
+    --mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans:"Sora", system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  html,body{height:100%;}
+  body{
+    font-family:var(--sans);
+    color:var(--ink);
+    background-color:var(--paper);
+    background-image:
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size:28px 28px;
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+  }
+  ::selection{background:#CDE4DE;}
+
+  /* ---------- Title block ---------- */
+  header{border-bottom:2px solid var(--ink); background:var(--panel);}
+  .titleblock{
+    max-width:1220px; margin:0 auto; padding:0 20px;
+    display:grid; grid-template-columns:1fr auto; align-items:stretch;
+  }
+  .tb-left{padding:18px 0 16px;}
+  .eyebrow{
+    font-family:var(--mono); font-size:11px; letter-spacing:.18em;
+    text-transform:uppercase; color:var(--pine); font-weight:600;
+  }
+  h1{font-size:clamp(26px, 3.4vw, 34px); font-weight:800; letter-spacing:-.02em; line-height:1.1; margin-top:2px;}
+  h1 .lens{color:var(--pine);}
+  .tagline{color:var(--ink-soft); font-size:14px; margin-top:4px; max-width:54ch;}
+  .tb-right{display:flex; align-items:center; border-left:1px solid var(--line);}
+  .tb-cell{
+    padding:12px 18px; border-left:1px solid var(--line); height:100%;
+    display:flex; flex-direction:column; justify-content:center; gap:4px;
+  }
+  .tb-cell:first-child{border-left:none;}
+  .tb-label{font-family:var(--mono); font-size:10px; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-soft);}
+  .tb-value{font-family:var(--mono); font-size:13px; font-weight:600;}
+
+  /* ---------- Layout ---------- */
+  main{max-width:1220px; margin:0 auto; padding:26px 20px 80px;}
+  .workbench{display:grid; grid-template-columns:minmax(360px, 460px) 1fr; gap:26px; align-items:start;}
+
+  /* ---------- Editor ---------- */
+  .editor-pane{position:sticky; top:22px;}
+  .sheet{
+    background:var(--panel); border:1.5px solid var(--ink); border-radius:var(--radius);
+    box-shadow:4px 4px 0 rgba(26,36,32,.08); overflow:hidden;
+  }
+  .sheet-head{
+    display:flex; justify-content:space-between; align-items:center;
+    padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel-tint);
+  }
+  .sheet-title{font-family:var(--mono); font-size:12px; font-weight:600; letter-spacing:.1em; text-transform:uppercase;}
+  select{
+    font-family:var(--mono); font-size:12px; font-weight:600; color:var(--ink);
+    border:1px solid var(--line); border-radius:6px; padding:5px 8px; background:#fff; cursor:pointer;
+  }
+  select:focus-visible, button:focus-visible, textarea:focus-visible, input:focus-visible{
+    outline:2px solid var(--pine); outline-offset:2px;
+  }
+  textarea{
+    width:100%; min-height:340px; resize:vertical; border:none; display:block;
+    padding:14px 16px; font-family:var(--mono); font-size:12.5px; line-height:1.65;
+    color:var(--ink); background:transparent; tab-size:4;
+  }
+  textarea::placeholder{color:#93A39D;}
+  .editor-foot{
+    display:flex; gap:10px; padding:12px 14px; border-top:1px solid var(--line);
+    background:var(--panel-tint); flex-wrap:wrap; align-items:center;
+  }
+  .btn{
+    font-family:var(--sans); font-weight:700; font-size:14px; cursor:pointer;
+    border-radius:8px; padding:10px 18px; border:1.5px solid var(--pine-deep);
+    transition:transform .05s ease, background .15s ease, border-color .15s ease;
+  }
+  .btn:active{transform:translateY(1px);}
+  .btn-primary{background:var(--pine); color:#fff;}
+  .btn-primary:hover{background:var(--pine-deep);}
+  .btn-primary:disabled{background:#8FA9A2; border-color:#8FA9A2; cursor:not-allowed;}
+  .btn-ghost{background:transparent; color:var(--pine-deep); border:1.5px solid var(--line);}
+  .btn-ghost:hover{border-color:var(--pine);}
+  .hint{font-family:var(--mono); font-size:11px; color:var(--ink-soft); margin-left:auto;}
+
+  /* ---------- Results ---------- */
+  .results{display:flex; flex-direction:column; gap:22px; min-width:0;}
+  .empty{
+    border:1.5px dashed var(--line); border-radius:var(--radius); background:rgba(255,255,255,.55);
+    padding:44px 30px; text-align:center; color:var(--ink-soft);
+  }
+  .empty .glyph{font-size:30px; display:block; margin-bottom:8px;}
+  .empty strong{color:var(--ink);}
+
+  .loading{
+    border:1.5px solid var(--ink); border-radius:var(--radius); background:var(--panel);
+    padding:34px 30px; text-align:center;
+  }
+  .spinner{
+    width:34px; height:34px; margin:0 auto 14px; border-radius:50%;
+    border:3px solid var(--panel-tint); border-top-color:var(--pine); animation:spin .9s linear infinite;
+  }
+  @keyframes spin{to{transform:rotate(360deg);}}
+
+  .error-box{border:1.5px solid var(--risk-high); border-radius:var(--radius); background:#FDF3F2; padding:20px 22px;}
+  .error-box h3{font-size:15px; margin-bottom:4px; color:var(--risk-high);}
+  .error-box p{font-size:13.5px; color:var(--ink-soft); margin-bottom:12px;}
+
+  section.card{
+    background:var(--panel); border:1.5px solid var(--ink); border-radius:var(--radius);
+    box-shadow:4px 4px 0 rgba(26,36,32,.08); overflow:hidden;
+  }
+  .reveal{opacity:0; transform:translateY(8px); animation:rise .45s ease forwards;}
+  @keyframes rise{to{opacity:1; transform:none;}}
+  .card-head{
+    display:flex; align-items:baseline; gap:12px; padding:12px 18px;
+    border-bottom:1px solid var(--line); background:var(--panel-tint);
+  }
+  .card-no{font-family:var(--mono); font-size:11px; font-weight:600; color:var(--pine); letter-spacing:.12em;}
+  .card-title{font-size:15px; font-weight:700; letter-spacing:-.01em;}
+  .card-head .copy-btn{margin-left:auto;}
+  .card-body{padding:18px;}
+
+  /* TL;DR + complexity gauge */
+  .tldr{font-size:15.5px; line-height:1.65;}
+  .gauge-wrap{margin-top:16px; display:flex; align-items:center; gap:14px; flex-wrap:wrap;}
+  .gauge{display:flex; gap:3px;}
+  .gauge span{width:14px; height:20px; border-radius:3px; background:var(--panel-tint); border:1px solid var(--line);}
+  .gauge span.on{background:var(--pine); border-color:var(--pine-deep);}
+  .gauge span.hot{background:var(--risk-med); border-color:#8a5c00;}
+  .gauge-label{font-family:var(--mono); font-size:12px; color:var(--ink-soft);}
+  .gauge-label b{color:var(--ink);}
+  .badges{display:flex; gap:8px; margin-top:14px; flex-wrap:wrap;}
+  .badge{
+    font-family:var(--mono); font-size:11px; font-weight:600; letter-spacing:.06em;
+    border:1px solid var(--line); border-radius:99px; padding:4px 12px; background:var(--panel-tint);
+  }
+  .badge b{color:var(--pine);}
+
+  /* Steps */
+  .step{display:grid; grid-template-columns:44px 1fr; gap:0 14px; padding:13px 0; border-bottom:1px dashed var(--line);}
+  .step:last-child{border-bottom:none; padding-bottom:2px;}
+  .step:first-child{padding-top:2px;}
+  .step-no{
+    font-family:var(--mono); font-weight:600; font-size:13px; color:var(--pine);
+    border:1.5px solid var(--pine); border-radius:8px; width:38px; height:30px;
+    display:flex; align-items:center; justify-content:center; background:#fff;
+  }
+  .step-name{font-family:var(--mono); font-size:13px; font-weight:600;}
+  .step-purpose{font-size:13px; color:var(--pine-deep); font-weight:600; margin-top:1px;}
+  .step-detail{font-size:13.5px; color:var(--ink-soft); margin-top:3px;}
+
+  /* Lineage */
+  .lineage-hint{font-family:var(--mono); font-size:11px; color:var(--ink-soft); margin-bottom:10px;}
+  .lineage-wrap{position:relative; overflow-x:auto; padding:6px 2px;}
+  .lineage-inner{position:relative; min-width:560px;}
+  .lineage-svg{position:absolute; inset:0; width:100%; height:100%; pointer-events:none;}
+  .lineage-cols{display:flex; gap:56px; position:relative; z-index:1; align-items:stretch;}
+  .lin-col{display:flex; flex-direction:column; gap:14px; justify-content:center; min-width:130px; flex:1;}
+  .lin-col-label{
+    font-family:var(--mono); font-size:10px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--ink-soft); text-align:center; margin-bottom:2px;
+  }
+  .node{
+    font-family:var(--mono); font-size:12px; font-weight:600; text-align:center;
+    border-radius:8px; padding:9px 10px; background:#fff; border:1.5px solid var(--ink);
+    word-break:break-word; cursor:default; transition:opacity .15s ease, transform .1s ease, box-shadow .15s ease;
+  }
+  .node.source{background:var(--panel-tint);}
+  .node.intermediate{border-style:dashed; border-color:var(--ink-soft);}
+  .node.output{background:var(--pine); color:#fff; border-color:var(--pine-deep);}
+  .lineage-inner.dimming .node{opacity:.28;}
+  .lineage-inner.dimming .node.active{opacity:1; box-shadow:0 0 0 3px rgba(43,94,158,.22);}
+  .lineage-legend{
+    display:flex; gap:16px; margin-top:14px; font-family:var(--mono); font-size:11px; color:var(--ink-soft); flex-wrap:wrap;
+  }
+  .lg{display:flex; align-items:center; gap:6px;}
+  .lg i{width:14px; height:14px; border-radius:4px; display:inline-block; border:1.5px solid var(--ink);}
+  .lg .i-src{background:var(--panel-tint);}
+  .lg .i-mid{border-style:dashed; border-color:var(--ink-soft); background:#fff;}
+  .lg .i-out{background:var(--pine); border-color:var(--pine-deep);}
+
+  /* Risks */
+  .risk{display:grid; grid-template-columns:auto 1fr; gap:12px; padding:12px 0; border-bottom:1px dashed var(--line); align-items:start;}
+  .risk:last-child{border-bottom:none; padding-bottom:2px;}
+  .risk:first-child{padding-top:2px;}
+  .sev{
+    font-family:var(--mono); font-size:10px; font-weight:600; letter-spacing:.1em; text-transform:uppercase;
+    border-radius:6px; padding:4px 8px; margin-top:2px; white-space:nowrap;
+  }
+  .sev-high{background:#FBE9E7; color:var(--risk-high); border:1px solid #E5B4B0;}
+  .sev-medium{background:#FBF3E1; color:var(--risk-med); border:1px solid #E3CD9A;}
+  .sev-low{background:#E7F1EE; color:var(--risk-low); border:1px solid #B9D3CC;}
+  .risk-title{font-size:14px; font-weight:700;}
+  .risk-detail{font-size:13.5px; color:var(--ink-soft); margin-top:2px;}
+  .all-clear{font-size:14px; color:var(--pine-deep);}
+
+  /* QC */
+  .qc{padding:14px 0; border-bottom:1px dashed var(--line);}
+  .qc:last-child{border-bottom:none; padding-bottom:2px;}
+  .qc:first-child{padding-top:2px;}
+  .qc-head{display:flex; justify-content:space-between; gap:10px; align-items:baseline;}
+  .qc-title{font-size:14px; font-weight:700;}
+  .qc-why{font-size:13px; color:var(--ink-soft); margin-top:2px;}
+  pre.sql{
+    margin-top:10px; background:#0F1D19; color:#DBEAE4; border-radius:8px;
+    padding:12px 14px; font-family:var(--mono); font-size:12px; line-height:1.6;
+    overflow-x:auto; white-space:pre-wrap; word-break:break-word;
+  }
+  .copy-btn{
+    font-family:var(--mono); font-size:11px; font-weight:600; cursor:pointer;
+    border:1px solid var(--line); background:#fff; color:var(--pine-deep);
+    border-radius:6px; padding:4px 10px; flex-shrink:0;
+  }
+  .copy-btn:hover{border-color:var(--pine);}
+
+  /* Follow-up */
+  .chat-log{display:flex; flex-direction:column; gap:12px; margin-bottom:14px;}
+  .chat-log:empty{display:none;}
+  .qa-q{align-self:flex-end; max-width:85%; background:var(--pine); color:#fff; border-radius:12px 12px 2px 12px; padding:9px 14px; font-size:13.5px;}
+  .qa-a{align-self:flex-start; max-width:92%; background:var(--panel-tint); border:1px solid var(--line); border-radius:12px 12px 12px 2px; padding:10px 14px; font-size:13.5px; white-space:pre-wrap;}
+  .qa-a.pending{color:var(--ink-soft); font-family:var(--mono); font-size:12px;}
+  .ask-row{display:flex; gap:10px;}
+  .ask-row input{
+    flex:1; border:1.5px solid var(--line); border-radius:8px; padding:10px 14px;
+    font-family:var(--sans); font-size:14px; background:#fff; color:var(--ink);
+  }
+  .ask-row input::placeholder{color:#93A39D;}
+  .suggested{display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;}
+  .chip{
+    font-family:var(--mono); font-size:11px; color:var(--pine-deep); cursor:pointer;
+    border:1px dashed var(--line); border-radius:99px; padding:5px 11px; background:#fff;
+  }
+  .chip:hover{border-color:var(--pine); border-style:solid;}
+
+  footer{
+    max-width:1220px; margin:0 auto; padding:0 20px 40px;
+    font-family:var(--mono); font-size:11px; color:var(--ink-soft); letter-spacing:.06em;
+  }
+
+  @media (prefers-reduced-motion: reduce){
+    .spinner{animation:none;}
+    .reveal{animation:none; opacity:1; transform:none;}
+    .node{transition:none;}
+  }
+  @media (max-width: 900px){
+    .workbench{grid-template-columns:1fr;}
+    .editor-pane{position:static;}
+    .titleblock{grid-template-columns:1fr;}
+    .tb-right{border-left:none; border-top:1px solid var(--line);}
+    .tb-cell{flex:1; padding:10px 12px;}
+    textarea{min-height:240px;}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="titleblock">
+    <div class="tb-left">
+      <div class="eyebrow">Schematic reader for SQL</div>
+      <h1>Query<span class="lens">Lens</span></h1>
+      <p class="tagline">Paste any query you've inherited. Get a plain-English breakdown, a live data-lineage schematic you can hover to trace, a risk radar, and a ready-to-run QC checklist.</p>
+    </div>
+    <div class="tb-right">
+      <div class="tb-cell"><span class="tb-label">Engine</span><span class="tb-value">Claude</span></div>
+      <div class="tb-cell"><span class="tb-label">Reads</span><span class="tb-value">Any SQL dialect</span></div>
+      <div class="tb-cell"><span class="tb-label">Setup</span><span class="tb-value">None</span></div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <div class="workbench">
+    <div class="editor-pane">
+      <div class="sheet">
+        <div class="sheet-head">
+          <span class="sheet-title">Query input</span>
+          <select id="dialect" aria-label="SQL dialect">
+            <option>Auto-detect</option>
+            <option>SparkSQL</option>
+            <option>PostgreSQL</option>
+            <option>MySQL</option>
+            <option>BigQuery</option>
+            <option>Snowflake</option>
+            <option>Trino / Presto</option>
+          </select>
+        </div>
+        <textarea id="sql" spellcheck="false" placeholder="Paste the SQL you want to understand…&#10;&#10;CTEs, window functions, nested joins — all fine.&#10;Or press “Load a sample” to see QueryLens work."></textarea>
+        <div class="editor-foot">
+          <button class="btn btn-primary" id="analyzeBtn">Read this query</button>
+          <button class="btn btn-ghost" id="sampleBtn">Load a sample</button>
+          <span class="hint" id="charCount">0 chars</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="results" id="results">
+      <div class="empty" id="emptyState">
+        <span class="glyph">▦</span>
+        <p><strong>Nothing on the drafting table yet.</strong><br>Paste a query on the left and press <strong>Read this query</strong> — the full schematic renders here.</p>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer>QUERYLENS · READ ANY SQL IN SECONDS · POWERED BY CLAUDE</footer>
+
+<script>
+(function(){
+  "use strict";
+
+  var $ = function(id){ return document.getElementById(id); };
+  var sqlBox = $("sql"), analyzeBtn = $("analyzeBtn"), sampleBtn = $("sampleBtn"),
+      resultsEl = $("results"), dialectEl = $("dialect"), charCount = $("charCount");
+
+  var conversation = [];
+  var lastAnalysis = null;
+  var loadingTimer = null;
+  var sampleIndex = 0;
+
+  var SAMPLES = [
+    { dialect:"SparkSQL", sql:
+"-- Weekly shipping cost rollup an analyst might inherit\n" +
+"WITH shipped AS (\n" +
+"    SELECT o.order_id, o.order_date, o.payment_mode,\n" +
+"           s.carrier, s.dest_zone, s.chargeable_wt_gm\n" +
+"    FROM orders o\n" +
+"    JOIN shipments s ON o.order_id = s.order_id\n" +
+"    WHERE o.order_date >= DATE_SUB(CURRENT_DATE, 7)\n" +
+"),\n" +
+"rated AS (\n" +
+"    SELECT sh.*, rc.fwd_cps, rc.cod_cps,\n" +
+"           ROW_NUMBER() OVER (PARTITION BY sh.order_id\n" +
+"                              ORDER BY rc.effective_from DESC) AS rn\n" +
+"    FROM shipped sh\n" +
+"    LEFT JOIN rate_card rc\n" +
+"      ON sh.carrier = rc.carrier\n" +
+"     AND sh.dest_zone = rc.zone\n" +
+"     AND sh.chargeable_wt_gm BETWEEN rc.wt_min_gm AND rc.wt_max_gm\n" +
+"),\n" +
+"costed AS (\n" +
+"    SELECT carrier, dest_zone,\n" +
+"           COUNT(*) AS shipments,\n" +
+"           SUM(fwd_cps + CASE WHEN payment_mode = 'COD'\n" +
+"                              THEN cod_cps ELSE 0 END) AS total_cost\n" +
+"    FROM rated\n" +
+"    WHERE rn = 1\n" +
+"    GROUP BY carrier, dest_zone\n" +
+")\n" +
+"SELECT carrier, dest_zone, shipments,\n" +
+"       total_cost, total_cost / shipments AS cps\n" +
+"FROM costed\n" +
+"ORDER BY total_cost DESC;" },
+    { dialect:"PostgreSQL", sql:
+"-- Monthly active sellers with first-order attribution\n" +
+"SELECT s.seller_id, s.city,\n" +
+"       DATE_TRUNC('month', o.created_at) AS month,\n" +
+"       COUNT(DISTINCT o.order_id) AS orders,\n" +
+"       SUM(o.gmv) AS gmv\n" +
+"FROM sellers s\n" +
+"JOIN listings l ON l.seller_id = s.seller_id\n" +
+"JOIN orders o   ON o.listing_id = l.listing_id\n" +
+"WHERE o.status = 'delivered'\n" +
+"GROUP BY s.seller_id, s.city, DATE_TRUNC('month', o.created_at)\n" +
+"HAVING SUM(o.gmv) > 10000\n" +
+"ORDER BY gmv DESC;" }
+  ];
+
+  var LOADING_LINES = [
+    "Tracing tables and joins…",
+    "Mapping the data lineage…",
+    "Checking joins for fanout…",
+    "Hunting silent filters…",
+    "Drafting the QC checklist…",
+    "Inking the schematic…"
+  ];
+
+  /* ---------- helpers ---------- */
+  function esc(s){
+    return String(s == null ? "" : s)
+      .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+      .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+  }
+  function el(tag, cls, html){
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (html != null) e.innerHTML = html;
+    return e;
+  }
+  function stripFences(text){
+    var t = String(text || "").trim();
+    t = t.replace(/```json/gi, "```").replace(/```/g, "").trim();
+    var a = t.indexOf("{"), b = t.lastIndexOf("}");
+    if (a !== -1 && b !== -1 && b > a) t = t.slice(a, b + 1);
+    return t;
+  }
+  function textFromResponse(data){
+    if (!data || !data.content) return "";
+    return data.content.filter(function(c){ return c.type === "text"; })
+      .map(function(c){ return c.text; }).join("\n");
+  }
+
+  // Calls our own serverless proxy — the API key lives on the server, never here.
+  async function callClaude(messages, maxTokens){
+    var response = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messages: messages, max_tokens: maxTokens || 2000 })
+    });
+    var data;
+    try { data = await response.json(); } catch(e){ data = null; }
+    if (!response.ok){
+      var msg = (data && data.error) ? data.error : ("The analysis service returned HTTP " + response.status + ".");
+      throw new Error(msg);
+    }
+    var text = textFromResponse(data);
+    if (!text) throw new Error("The analysis came back empty.");
+    return text;
+  }
+
+  function analysisPrompt(sql, dialect){
+    return [
+"You are QueryLens, an expert SQL reviewer helping an analyst understand an inherited query.",
+"Dialect: " + dialect + ".",
+"",
+"Analyze the SQL between the markers and respond with ONLY a valid JSON object — no prose, no markdown fences.",
+"Keep it tight: summary <= 3 sentences; at most 7 steps; details <= 2 short sentences each; at most 5 risks; at most 4 qc_checks; qc SQL <= 8 lines each; node labels <= 22 chars.",
+"",
+"Schema:",
+"{",
+'  "summary": "plain-English what this query produces and why someone would run it",',
+'  "complexity": {"score": <1-10 integer>, "label": "<2-3 word description>"},',
+'  "steps": [{"name": "<CTE/step name>", "purpose": "<what it does, one clause>", "detail": "<how, incl. joins/filters/windows>"}],',
+'  "lineage": {"nodes": [{"id": "<short id>", "label": "<display name>", "type": "source|intermediate|output"}],',
+'              "edges": [{"from": "<id>", "to": "<id>"}]},',
+'  "risks": [{"severity": "high|medium|low", "title": "<short>", "detail": "<why it could produce wrong numbers>"}],',
+'  "qc_checks": [{"title": "<short>", "why": "<what it validates>", "sql": "<runnable check query using the same tables>"}]',
+"}",
+"",
+"Lineage rules: sources = physical tables read; intermediates = CTEs/subqueries; exactly one output node for the final SELECT/target. Every edge must reference node ids that exist.",
+"Risk rules: only flag things actually present in this SQL (join fanout, LEFT JOIN null traps, silent filters, non-deterministic dedupe, divide-by-zero, timezone/date traps). If genuinely clean, return an empty risks array.",
+"",
+"---SQL START---",
+sql,
+"---SQL END---"
+    ].join("\n");
+  }
+
+  /* ---------- states ---------- */
+  function showLoading(){
+    resultsEl.innerHTML = "";
+    var box = el("div","loading");
+    box.appendChild(el("div","spinner"));
+    var line = el("div","loading-line", esc(LOADING_LINES[0]));
+    line.style.fontFamily = "var(--mono)"; line.style.fontSize = "13px"; line.style.color = "var(--ink-soft)";
+    box.appendChild(line);
+    resultsEl.appendChild(box);
+    var i = 0;
+    loadingTimer = setInterval(function(){
+      i = (i + 1) % LOADING_LINES.length; line.textContent = LOADING_LINES[i];
+    }, 1600);
+  }
+  function stopLoading(){ if (loadingTimer){ clearInterval(loadingTimer); loadingTimer = null; } }
+
+  function showError(message){
+    stopLoading();
+    resultsEl.innerHTML = "";
+    var box = el("div","error-box");
+    box.appendChild(el("h3", null, "Couldn't read the query"));
+    box.appendChild(el("p", null, esc(message) + " Check the SQL isn't empty, then try again."));
+    var retry = el("button","btn btn-primary","Try again");
+    retry.addEventListener("click", analyze);
+    box.appendChild(retry);
+    resultsEl.appendChild(box);
+  }
+
+  /* ---------- rendering ---------- */
+  function card(no, title, withCopy){
+    var s = el("section","card reveal");
+    var head = el("div","card-head");
+    head.appendChild(el("span","card-no", esc(no)));
+    head.appendChild(el("span","card-title", esc(title)));
+    if (withCopy){
+      var btn = el("button","copy-btn","Copy full report");
+      btn.addEventListener("click", function(){ copyText(reportAsMarkdown(), btn); });
+      head.appendChild(btn);
+    }
+    s.appendChild(head);
+    var body = el("div","card-body");
+    s.appendChild(body);
+    return { section:s, body:body };
+  }
+
+  function renderSummary(a){
+    var c = card("FIG. 1","What this query does", true);
+    c.body.appendChild(el("p","tldr", esc(a.summary || "No summary produced.")));
+    if (a.complexity && a.complexity.score){
+      var score = Math.max(1, Math.min(10, parseInt(a.complexity.score,10) || 1));
+      var wrap = el("div","gauge-wrap");
+      var g = el("div","gauge");
+      for (var i=1;i<=10;i++){
+        var seg = el("span");
+        if (i <= score) seg.className = (score >= 8 && i >= 8) ? "hot" : "on";
+        g.appendChild(seg);
+      }
+      wrap.appendChild(g);
+      wrap.appendChild(el("span","gauge-label","Complexity <b>" + score + "/10</b>" + (a.complexity.label ? " · " + esc(a.complexity.label) : "")));
+      c.body.appendChild(wrap);
+    }
+    var badges = el("div","badges");
+    if (Array.isArray(a.steps)) badges.appendChild(el("span","badge","<b>" + a.steps.length + "</b> pipeline steps"));
+    if (a.lineage && Array.isArray(a.lineage.nodes)){
+      var srcs = a.lineage.nodes.filter(function(n){ return n.type === "source"; }).length;
+      badges.appendChild(el("span","badge","<b>" + srcs + "</b> source tables"));
+    }
+    if (Array.isArray(a.risks)) badges.appendChild(el("span","badge","<b>" + a.risks.length + "</b> risks flagged"));
+    if (badges.children.length) c.body.appendChild(badges);
+    return c.section;
+  }
+
+  function renderSteps(a){
+    if (!Array.isArray(a.steps) || !a.steps.length) return null;
+    var c = card("FIG. 2","Pipeline, step by step");
+    a.steps.forEach(function(s, i){
+      var row = el("div","step");
+      row.appendChild(el("div","step-no", String(i + 1).padStart(2,"0")));
+      var right = el("div");
+      right.appendChild(el("div","step-name", esc(s.name || "step " + (i+1))));
+      if (s.purpose) right.appendChild(el("div","step-purpose", esc(s.purpose)));
+      if (s.detail) right.appendChild(el("div","step-detail", esc(s.detail)));
+      row.appendChild(right);
+      c.body.appendChild(row);
+    });
+    return c.section;
+  }
+
+  function layerNodes(nodes, edges){
+    var depth = {}, byId = {};
+    nodes.forEach(function(n){ byId[n.id] = n; depth[n.id] = (n.type === "source") ? 0 : -1; });
+    for (var pass = 0; pass < nodes.length + 2; pass++){
+      var changed = false;
+      edges.forEach(function(e){
+        if (!(e.from in depth) || !(e.to in depth)) return;
+        if (depth[e.from] >= 0 && depth[e.to] < depth[e.from] + 1 && byId[e.to].type !== "source"){
+          depth[e.to] = depth[e.from] + 1; changed = true;
+        }
+      });
+      if (!changed) break;
+    }
+    var maxD = 0;
+    nodes.forEach(function(n){
+      if (depth[n.id] < 0) depth[n.id] = (n.type === "output") ? 99 : 1;
+      if (depth[n.id] !== 99 && depth[n.id] > maxD) maxD = depth[n.id];
+    });
+    nodes.forEach(function(n){ if (n.type === "output") depth[n.id] = maxD + 1; });
+    var cols = [];
+    nodes.forEach(function(n){ var d = depth[n.id]; (cols[d] = cols[d] || []).push(n); });
+    return cols.filter(function(cc){ return cc && cc.length; });
+  }
+
+  function renderLineage(a){
+    var lin = a.lineage;
+    if (!lin || !Array.isArray(lin.nodes) || !lin.nodes.length) return null;
+    var edges = Array.isArray(lin.edges) ? lin.edges : [];
+    var c = card("FIG. 3","Data lineage schematic");
+    c.body.appendChild(el("div","lineage-hint","Hover a box to trace what flows into it and out of it."));
+
+    var wrap = el("div","lineage-wrap");
+    var inner = el("div","lineage-inner");
+    var svg = document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("class","lineage-svg");
+    inner.appendChild(svg);
+
+    var colsEl = el("div","lineage-cols");
+    var layers = layerNodes(lin.nodes, edges);
+    var nodeEls = {};
+    var colName = function(i, total){ return i === 0 ? "Sources" : (i === total - 1 ? "Output" : "Stage " + i); };
+    layers.forEach(function(layer, i){
+      var col = el("div","lin-col");
+      col.appendChild(el("div","lin-col-label", esc(colName(i, layers.length))));
+      layer.forEach(function(n){
+        var nd = el("div","node " + esc(n.type || "intermediate"), esc(n.label || n.id));
+        nd.dataset.id = n.id;
+        nodeEls[n.id] = nd;
+        col.appendChild(nd);
+      });
+      colsEl.appendChild(col);
+    });
+    inner.appendChild(colsEl);
+    wrap.appendChild(inner);
+    c.body.appendChild(wrap);
+
+    c.body.appendChild(el("div","lineage-legend",
+      '<span class="lg"><i class="i-src"></i>source table</span>' +
+      '<span class="lg"><i class="i-mid"></i>intermediate (CTE)</span>' +
+      '<span class="lg"><i class="i-out"></i>final output</span>'));
+
+    var paths = [];
+    var draw = function(){
+      var base = inner.getBoundingClientRect();
+      svg.setAttribute("viewBox", "0 0 " + base.width + " " + base.height);
+      svg.innerHTML = ""; paths = [];
+      edges.forEach(function(e){
+        var f = nodeEls[e.from], t = nodeEls[e.to];
+        if (!f || !t) return;
+        var fr = f.getBoundingClientRect(), tr = t.getBoundingClientRect();
+        var x1 = fr.right - base.left, y1 = fr.top + fr.height/2 - base.top;
+        var x2 = tr.left - base.left,  y2 = tr.top + tr.height/2 - base.top;
+        if (x2 <= x1){ x1 = fr.left - base.left; }
+        var mx = (x1 + x2) / 2;
+        var path = document.createElementNS("http://www.w3.org/2000/svg","path");
+        path.setAttribute("d","M " + x1 + " " + y1 + " C " + mx + " " + y1 + ", " + mx + " " + y2 + ", " + x2 + " " + y2);
+        path.setAttribute("fill","none"); path.setAttribute("stroke","#2B5E9E");
+        path.setAttribute("stroke-width","1.6"); path.setAttribute("stroke-dasharray","5 4");
+        path.setAttribute("opacity","0.7");
+        path._edge = e;
+        svg.appendChild(path); paths.push(path);
+        var dot = document.createElementNS("http://www.w3.org/2000/svg","circle");
+        dot.setAttribute("cx", x2); dot.setAttribute("cy", y2); dot.setAttribute("r","3"); dot.setAttribute("fill","#2B5E9E");
+        svg.appendChild(dot);
+      });
+    };
+    requestAnimationFrame(function(){ requestAnimationFrame(draw); });
+    window.addEventListener("resize", function(){ if (document.body.contains(inner)) draw(); });
+
+    // interactive tracing
+    Object.keys(nodeEls).forEach(function(id){
+      var nd = nodeEls[id];
+      nd.addEventListener("mouseenter", function(){
+        var connected = {}; connected[id] = true;
+        edges.forEach(function(e){
+          if (e.from === id) connected[e.to] = true;
+          if (e.to === id) connected[e.from] = true;
+        });
+        inner.classList.add("dimming");
+        Object.keys(nodeEls).forEach(function(k){ nodeEls[k].classList.toggle("active", !!connected[k]); });
+        paths.forEach(function(p){
+          var on = p._edge.from === id || p._edge.to === id;
+          p.setAttribute("opacity", on ? "1" : "0.12");
+          p.setAttribute("stroke-width", on ? "2.4" : "1.6");
+        });
+      });
+      nd.addEventListener("mouseleave", function(){
+        inner.classList.remove("dimming");
+        Object.keys(nodeEls).forEach(function(k){ nodeEls[k].classList.remove("active"); });
+        paths.forEach(function(p){ p.setAttribute("opacity","0.7"); p.setAttribute("stroke-width","1.6"); });
+      });
+    });
+
+    return c.section;
+  }
+
+  function renderRisks(a){
+    var c = card("FIG. 4","Risk radar");
+    var risks = Array.isArray(a.risks) ? a.risks : [];
+    if (!risks.length){
+      c.body.appendChild(el("p","all-clear","✓ Nothing suspicious found in this query. Still worth running the QC checks below before trusting the numbers."));
+      return c.section;
+    }
+    var order = { high:0, medium:1, low:2 };
+    risks.slice().sort(function(x,y){ return (order[x.severity] == null ? 3 : order[x.severity]) - (order[y.severity] == null ? 3 : order[y.severity]); })
+      .forEach(function(r){
+        var sev = (r.severity === "high" || r.severity === "medium" || r.severity === "low") ? r.severity : "low";
+        var row = el("div","risk");
+        row.appendChild(el("span","sev sev-" + sev, esc(sev)));
+        var right = el("div");
+        right.appendChild(el("div","risk-title", esc(r.title || "Potential issue")));
+        if (r.detail) right.appendChild(el("div","risk-detail", esc(r.detail)));
+        row.appendChild(right);
+        c.body.appendChild(row);
+      });
+    return c.section;
+  }
+
+  function renderQC(a){
+    var checks = Array.isArray(a.qc_checks) ? a.qc_checks : [];
+    if (!checks.length) return null;
+    var c = card("FIG. 5","QC checklist — run before you trust it");
+    checks.forEach(function(q){
+      var box = el("div","qc");
+      var head = el("div","qc-head");
+      var left = el("div");
+      left.appendChild(el("div","qc-title", esc(q.title || "Check")));
+      if (q.why) left.appendChild(el("div","qc-why", esc(q.why)));
+      head.appendChild(left);
+      if (q.sql){
+        var btn = el("button","copy-btn","Copy SQL");
+        btn.addEventListener("click", function(){ copyText(q.sql, btn); });
+        head.appendChild(btn);
+      }
+      box.appendChild(head);
+      if (q.sql){ var pre = el("pre","sql"); pre.textContent = q.sql; box.appendChild(pre); }
+      c.body.appendChild(box);
+    });
+    return c.section;
+  }
+
+  function copyText(text, btn){
+    var done = function(){ var old = btn.textContent; btn.textContent = "Copied ✓"; setTimeout(function(){ btn.textContent = old; }, 1400); };
+    if (navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(text).then(done, function(){ fallbackCopy(text); done(); });
+    } else { fallbackCopy(text); done(); }
+  }
+  function fallbackCopy(text){
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); } catch(e){}
+    document.body.removeChild(ta);
+  }
+
+  function reportAsMarkdown(){
+    var a = lastAnalysis; if (!a) return "";
+    var L = [];
+    L.push("# QueryLens report\n");
+    L.push("## Summary\n" + (a.summary || "") + "\n");
+    if (a.complexity) L.push("**Complexity:** " + (a.complexity.score||"?") + "/10 — " + (a.complexity.label||"") + "\n");
+    if (Array.isArray(a.steps) && a.steps.length){
+      L.push("## Pipeline");
+      a.steps.forEach(function(s,i){ L.push((i+1) + ". **" + (s.name||"") + "** — " + (s.purpose||"") + (s.detail ? " (" + s.detail + ")" : "")); });
+      L.push("");
+    }
+    if (Array.isArray(a.risks) && a.risks.length){
+      L.push("## Risks");
+      a.risks.forEach(function(r){ L.push("- [" + (r.severity||"") + "] **" + (r.title||"") + "** — " + (r.detail||"")); });
+      L.push("");
+    }
+    if (Array.isArray(a.qc_checks) && a.qc_checks.length){
+      L.push("## QC checks");
+      a.qc_checks.forEach(function(q){ L.push("### " + (q.title||"") + "\n" + (q.why||"") + "\n\n```sql\n" + (q.sql||"") + "\n```\n"); });
+    }
+    return L.join("\n");
+  }
+
+  function renderFollowUp(){
+    var c = card("FIG. 6","Ask about this query");
+    var log = el("div","chat-log"); log.id = "chatLog"; c.body.appendChild(log);
+
+    var suggested = el("div","suggested");
+    ["Which risk should I fix first?", "Explain the trickiest step", "How would I make this faster?"].forEach(function(q){
+      var chip = el("button","chip", esc(q));
+      chip.addEventListener("click", function(){ input.value = q; ask(); });
+      suggested.appendChild(chip);
+    });
+    c.body.appendChild(suggested);
+
+    var row = el("div","ask-row");
+    var input = el("input"); input.type = "text"; input.id = "askInput";
+    input.placeholder = "e.g. Why is the LEFT JOIN a problem here?";
+    var btn = el("button","btn btn-primary","Ask"); btn.id = "askBtn";
+    row.appendChild(input); row.appendChild(btn);
+    c.body.appendChild(row);
+
+    function ask(){
+      var q = input.value.trim();
+      if (!q || btn.disabled) return;
+      input.value = "";
+      log.appendChild(el("div","qa-q", esc(q)));
+      var pending = el("div","qa-a pending","thinking…");
+      log.appendChild(pending);
+      pending.scrollIntoView({ block:"nearest" });
+      btn.disabled = true;
+      conversation.push({ role:"user", content: q + "\n\n(Answer in plain text, 2-5 sentences, specific to the query analyzed above. No JSON.)" });
+      callClaude(conversation, 700).then(function(answer){
+        conversation.push({ role:"assistant", content: answer });
+        pending.className = "qa-a"; pending.textContent = answer.trim();
+        btn.disabled = false;
+      }).catch(function(err){
+        conversation.pop();
+        pending.className = "qa-a"; pending.textContent = "That question didn't go through (" + err.message + "). Ask again.";
+        btn.disabled = false;
+      });
+    }
+    btn.addEventListener("click", ask);
+    input.addEventListener("keydown", function(e){ if (e.key === "Enter") ask(); });
+    return c.section;
+  }
+
+  function renderAnalysis(a){
+    stopLoading();
+    lastAnalysis = a;
+    resultsEl.innerHTML = "";
+    var cards = [renderSummary(a), renderSteps(a), renderLineage(a), renderRisks(a), renderQC(a), renderFollowUp()];
+    cards.forEach(function(s, i){ if (s){ s.style.animationDelay = (i * 60) + "ms"; resultsEl.appendChild(s); } });
+  }
+
+  /* ---------- main ---------- */
+  async function analyze(){
+    var sql = sqlBox.value.trim();
+    if (!sql){ showError("There's no SQL to read yet — the editor is empty."); return; }
+    analyzeBtn.disabled = true; analyzeBtn.textContent = "Reading…";
+    showLoading();
+    var prompt = analysisPrompt(sql, dialectEl.value);
+    try {
+      var raw = await callClaude([{ role:"user", content: prompt }], 3000);
+      var parsed;
+      try { parsed = JSON.parse(stripFences(raw)); }
+      catch (e){
+        var raw2 = await callClaude([
+          { role:"user", content: prompt },
+          { role:"assistant", content: raw },
+          { role:"user", content: "That was not valid JSON. Resend the complete analysis as ONLY a valid JSON object, nothing else, and keep it shorter." }
+        ], 3000);
+        parsed = JSON.parse(stripFences(raw2)); raw = raw2;
+      }
+      conversation = [{ role:"user", content: prompt }, { role:"assistant", content: raw }];
+      renderAnalysis(parsed);
+    } catch (err){
+      showError(err.message || "Something went wrong while analyzing.");
+    } finally {
+      analyzeBtn.disabled = false; analyzeBtn.textContent = "Read this query";
+    }
+  }
+
+  analyzeBtn.addEventListener("click", analyze);
+  sampleBtn.addEventListener("click", function(){
+    var s = SAMPLES[sampleIndex % SAMPLES.length]; sampleIndex++;
+    sqlBox.value = s.sql; dialectEl.value = s.dialect; updateCount(); sqlBox.focus();
+  });
+  sqlBox.addEventListener("input", updateCount);
+  sqlBox.addEventListener("keydown", function(e){ if ((e.metaKey || e.ctrlKey) && e.key === "Enter") analyze(); });
+  function updateCount(){ charCount.textContent = sqlBox.value.length.toLocaleString() + " chars"; }
+  updateCount();
+})();
+</script>
+</body>
+</html>

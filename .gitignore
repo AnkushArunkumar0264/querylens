@@ -1,0 +1,17 @@
+# Never commit secrets or local env files
+.env
+.env.local
+.env.*.local
+*.key
+
+# Dependencies (none required for this project, but safe to ignore)
+node_modules/
+
+# Vercel local build output
+.vercel/
+
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
